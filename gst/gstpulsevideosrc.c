@@ -96,6 +96,11 @@ gst_pulsevideo_src_class_init (GstPulseVideoSrcClass * klass)
   gobject_class->get_property = gst_pulsevideo_src_get_property;
   gobject_class->finalize = gst_pulsevideo_src_finalize;
 
+  /* gst_caps_from_string can only parse the remote caps' GstVideo-typed
+   * fields (e.g. multiview-flags, set by GstVideoDecoder) once their types
+   * are registered: */
+  g_type_ensure (GST_TYPE_VIDEO_MULTIVIEW_FLAGSET);
+
   g_object_class_install_property (gobject_class, PROP_DBUS_CONNECTION,
       g_param_spec_object ("dbus-connection", "DBus Connection",
           "The connection to the DBus bus that the video is being served on",
