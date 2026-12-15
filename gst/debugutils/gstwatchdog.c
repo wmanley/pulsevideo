@@ -27,7 +27,8 @@
  * To use this element, insert it into a pipeline as you would an
  * identity element.  Once activated, any pause in the flow of
  * buffers through the element will cause an element error.  The
- * maximum allowed pause is determined by the timeout property.
+ * maximum allowed pause is determined by the timeout property, or by the
+ * startup-timeout property until the first buffer.
  *
  * This element is currently intended for transcoding pipelines,
  * although may be useful in other contexts.
@@ -74,7 +75,8 @@ gst_watchdog_change_state (GstElement * element, GstStateChange transition);
 enum
 {
   PROP_0,
-  PROP_TIMEOUT
+  PROP_TIMEOUT,
+  PROP_STARTUP_TIMEOUT
 };
 
 /* class initialization */
@@ -120,6 +122,11 @@ gst_watchdog_class_init (GstWatchdogClass * klass)
           "which an element error is sent to the bus if no buffers are "
           "received. 0 means disabled.", 0, G_MAXINT, 1000,
           G_PARAM_CONSTRUCT | G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
+  g_object_class_install_property (gobject_class, PROP_STARTUP_TIMEOUT,
+      g_param_spec_int ("startup-timeout", "Startup timeout", "Timeout (in "
+          "ms) before the first buffer, for sources that are slow to start. "
+          "0 means the same as timeout.", 0, G_MAXINT, 0,
+          G_PARAM_CONSTRUCT | G_PARAM_READWRITE | G_PARAM_STATIC_STRINGS));
 
 }
 
@@ -143,6 +150,12 @@ gst_watchdog_set_property (GObject * object, guint property_id,
       gst_watchdog_feed (watchdog);
       GST_OBJECT_UNLOCK (watchdog);
       break;
+    case PROP_STARTUP_TIMEOUT:
+      GST_OBJECT_LOCK (watchdog);
+      watchdog->startup_timeout = g_value_get_int (value);
+      gst_watchdog_feed (watchdog);
+      GST_OBJECT_UNLOCK (watchdog);
+      break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
       break;
@@ -160,6 +173,9 @@ gst_watchdog_get_property (GObject * object, guint property_id,
   switch (property_id) {
     case PROP_TIMEOUT:
       g_value_set_int (value, watchdog->timeout);
+      break;
+    case PROP_STARTUP_TIMEOUT:
+      g_value_set_int (value, watchdog->startup_timeout);
       break;
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, property_id, pspec);
@@ -209,14 +225,19 @@ gst_watchdog_quit_mainloop (gpointer ptr)
 static void
 gst_watchdog_feed (GstWatchdog * watchdog)
 {
+  int timeout = watchdog->timeout;
+
   if (watchdog->source) {
     g_source_destroy (watchdog->source);
     g_source_unref (watchdog->source);
     watchdog->source = NULL;
   }
 
-  if (watchdog->timeout != 0 && watchdog->main_context) {
-    watchdog->source = g_timeout_source_new (watchdog->timeout);
+  if (!watchdog->got_buffer && watchdog->startup_timeout != 0)
+    timeout = watchdog->startup_timeout;
+
+  if (timeout != 0 && watchdog->main_context) {
+    watchdog->source = g_timeout_source_new (timeout);
     g_source_set_callback (watchdog->source, gst_watchdog_trigger, gst_object_ref (watchdog),
         gst_object_unref);
     g_source_attach (watchdog->source, watchdog->main_context);
@@ -231,6 +252,7 @@ gst_watchdog_start (GstBaseTransform * trans)
   GST_DEBUG_OBJECT (watchdog, "start");
   GST_OBJECT_LOCK (watchdog);
 
+  watchdog->got_buffer = FALSE;
   watchdog->main_context = g_main_context_new ();
   watchdog->main_loop = g_main_loop_new (watchdog->main_context, TRUE);
   watchdog->thread = g_thread_new ("watchdog", gst_watchdog_thread, watchdog);
@@ -314,6 +336,7 @@ gst_watchdog_transform_ip (GstBaseTransform * trans, GstBuffer * buf)
   GST_DEBUG_OBJECT (watchdog, "transform_ip");
 
   GST_OBJECT_LOCK (watchdog);
+  watchdog->got_buffer = TRUE;
   gst_watchdog_feed (watchdog);
   GST_OBJECT_UNLOCK (watchdog);
 

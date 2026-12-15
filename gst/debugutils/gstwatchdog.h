@@ -40,6 +40,9 @@ struct _GstWatchdog
 
   /* properties */
   int timeout;
+  int startup_timeout;
+
+  gboolean got_buffer;
 
   GMainContext *main_context;
   GMainLoop *main_loop;
